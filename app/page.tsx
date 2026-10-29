@@ -1,7 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Address, formatUnits, Hex, isHex } from "viem";
+import {
+    Address,
+    formatUnits,
+    getAddress,
+    Hex,
+    isAddress,
+    isAddressEqual,
+    isHex,
+    zeroAddress,
+} from "viem";
 
 import { deriveVersionAddress, PasskeyCredential } from "./lib/account";
 import {
@@ -32,6 +41,24 @@ type SweepState =
     | { status: "done"; result: SweepResult }
     | { status: "error"; message: string };
 
+type ExternalDestination = { address: Address } | { error: string } | null;
+
+const parseExternalDestination = (input: string): ExternalDestination => {
+    const trimmed = input.trim();
+    if (!trimmed) {
+        return null;
+    }
+    if (!isAddress(trimmed)) {
+        return {
+            error: "Not an address. A mixed-case address must match its checksum.",
+        };
+    }
+    if (isAddressEqual(trimmed, zeroAddress)) {
+        return { error: "The zero address burns whatever is sent to it." };
+    }
+    return { address: getAddress(trimmed) };
+};
+
 const cellKey = (versionId: string, chainId: number) => `${versionId}:${chainId}`;
 
 const errorMessage = (err: unknown): string => {
@@ -54,6 +81,8 @@ export default function Home() {
     const [manualId, setManualId] = useState("");
     const [manualKey, setManualKey] = useState("");
     const [bundlerOverride, setBundlerOverride] = useState("");
+    const [externalInput, setExternalInput] = useState("");
+    const [externalConfirmed, setExternalConfirmed] = useState(false);
     const [addresses, setAddresses] = useState<Record<string, Address>>({});
     const [cells, setCells] = useState<Record<string, BalanceCell>>({});
     const [sweeps, setSweeps] = useState<Record<string, SweepState>>({});
@@ -71,7 +100,40 @@ export default function Home() {
         }
     }, [indexInput]);
 
-    const destination = addresses[CURRENT_VERSION.id];
+    const currentAddress = addresses[CURRENT_VERSION.id];
+    const external = useMemo(
+        () => parseExternalDestination(externalInput),
+        [externalInput],
+    );
+    const externalAddress =
+        external && "address" in external ? external.address : undefined;
+    // A typed but invalid address leaves no destination at all rather than
+    // falling back to the current account the user chose not to send to.
+    const destination = externalInput.trim() ? externalAddress : currentAddress;
+    // The passkey prompt never shows where the funds go, so an external
+    // destination is acknowledged here before anything can be signed.
+    const destinationReady =
+        Boolean(destination) && (!externalAddress || externalConfirmed);
+
+    const isOwnOlderAddress =
+        externalAddress !== undefined &&
+        ACCOUNT_VERSIONS.some((version) => {
+            const address = addresses[version.id];
+            return (
+                !version.isCurrent &&
+                address !== undefined &&
+                isAddressEqual(address, externalAddress)
+            );
+        });
+
+    // Every derived account can send, except the one the funds are going to.
+    const isSource = (version: AccountVersion): boolean => {
+        const address = addresses[version.id];
+        if (!address) {
+            return false;
+        }
+        return !destination || !isAddressEqual(address, destination);
+    };
 
     const loadCell = useCallback(
         async (
@@ -184,7 +246,14 @@ export default function Home() {
     const sweep = async (version: AccountVersion, recoveryChain: RecoveryChain) => {
         const key = cellKey(version.id, recoveryChain.chain.id);
         const cell = cells[key];
-        if (!credential || index === null || !destination || cell?.status !== "ok") {
+        const target = destination;
+        if (
+            !credential ||
+            index === null ||
+            !target ||
+            !destinationReady ||
+            cell?.status !== "ok"
+        ) {
             return;
         }
 
@@ -200,13 +269,20 @@ export default function Home() {
                 index,
                 rpId: getRpId(),
                 balances: cell.balances,
-                destination,
+                destination: target,
                 bundlerOverride,
                 onStatus: (message) => setSweep({ status: "busy", message }),
             });
             setSweep({ status: "done", result });
-            loadCell(version, recoveryChain, addresses[version.id]);
-            loadCell(CURRENT_VERSION, recoveryChain, destination);
+            ACCOUNT_VERSIONS.forEach((other) => {
+                const address = addresses[other.id];
+                if (
+                    address &&
+                    (other.id === version.id || isAddressEqual(address, target))
+                ) {
+                    loadCell(other, recoveryChain, address);
+                }
+            });
         } catch (err) {
             setSweep({ status: "error", message: errorMessage(err) });
         }
@@ -223,9 +299,9 @@ export default function Home() {
             <p className="mt-2 max-w-3xl text-neutral-700">
                 Each release of the smart-account library derives a different wallet
                 address from the same passkey. This page lists every address, shows what
-                each one holds, and moves the funds to the current one. It talks only to
-                public RPC endpoints and a bundler, so it keeps working while the Payllet
-                API is down.
+                each one holds, and moves the funds to the current one or withdraws them
+                to an external address. It talks only to public RPC endpoints and a
+                bundler, so it keeps working while the Payllet API is down.
             </p>
             <p className="mt-2 text-neutral-600">
                 Reading passkeys for{" "}
@@ -324,8 +400,70 @@ export default function Home() {
             )}
 
             <section className="mt-6 border-t pt-5">
+                <h2 className="font-semibold">2. Destination</h2>
+                <p className="mt-1 max-w-3xl text-neutral-700">
+                    Leave empty to move funds from older addresses to the current one.
+                    Enter an external address to withdraw from any of them, the current
+                    one included.
+                </p>
+                <input
+                    placeholder="External address (0x…)"
+                    value={externalInput}
+                    onChange={(e) => {
+                        setExternalInput(e.target.value);
+                        setExternalConfirmed(false);
+                    }}
+                    disabled={anySweepBusy}
+                    className="mt-2 w-full max-w-xl rounded border px-2 py-1 font-mono text-xs disabled:opacity-45"
+                />
+                {external && "error" in external && (
+                    <p className="mt-2 text-red-600">{external.error}</p>
+                )}
+                {externalAddress && (
+                    <>
+                        {isOwnOlderAddress && (
+                            <p className="mt-2 text-red-600">
+                                This is one of this passkey&apos;s older addresses. The
+                                current app does not show it.
+                            </p>
+                        )}
+                        <p className="mt-2 max-w-3xl text-amber-700">
+                            Funds leave on the chain of the row you move from and arrive
+                            at this exact address on that chain. An exchange deposit
+                            address or a contract wallet that does not exist on that
+                            chain may never credit them, and a transfer cannot be
+                            reversed.
+                        </p>
+                        <label className="mt-2 flex max-w-3xl items-start gap-2">
+                            <input
+                                type="checkbox"
+                                checked={externalConfirmed}
+                                onChange={(e) => setExternalConfirmed(e.target.checked)}
+                                disabled={anySweepBusy}
+                                className="mt-0.5"
+                            />
+                            <span>
+                                I control{" "}
+                                <code className="break-all rounded bg-neutral-100 px-1">
+                                    {externalAddress}
+                                </code>{" "}
+                                and it accepts these tokens on the chain I withdraw from.
+                            </span>
+                        </label>
+                    </>
+                )}
+                {destination && (
+                    <p className="mt-2 text-neutral-600">
+                        Funds go to{" "}
+                        <span className="break-all font-mono text-xs">{destination}</span>
+                        {!externalAddress && " (current account)"}
+                    </p>
+                )}
+            </section>
+
+            <section className="mt-6 border-t pt-5">
                 <div className="flex items-center gap-3">
-                    <h2 className="font-semibold">2. Accounts</h2>
+                    <h2 className="font-semibold">3. Accounts</h2>
                     <button
                         type="button"
                         onClick={refreshBalances}
@@ -383,7 +521,7 @@ export default function Home() {
                                                         {token.symbol}
                                                     </th>
                                                 ))}
-                                                {!version.isCurrent && (
+                                                {isSource(version) && (
                                                     <th className="border-b py-1">Move</th>
                                                 )}
                                             </tr>
@@ -457,7 +595,7 @@ export default function Home() {
                                                                 )}
                                                             </>
                                                         )}
-                                                        {!version.isCurrent && (
+                                                        {isSource(version) && (
                                                             <td className="border-b py-1">
                                                                 <button
                                                                     type="button"
@@ -468,7 +606,7 @@ export default function Home() {
                                                                         )
                                                                     }
                                                                     disabled={
-                                                                        !destination ||
+                                                                        !destinationReady ||
                                                                         !canSweep ||
                                                                         anySweepBusy ||
                                                                         cell?.status !== "ok" ||

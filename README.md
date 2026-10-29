@@ -1,7 +1,8 @@
 # Payllet account recovery
 
 A single static page that finds funds stranded on older Payllet smart-account
-addresses and moves them to the current one.
+addresses and moves them to the current one, or withdraws funds from any of
+them, the current one included, to an external address the user enters.
 
 Each release of the account-abstraction library derives a different wallet
 address from one and the same passkey, because the Kernel WebAuthn validator
