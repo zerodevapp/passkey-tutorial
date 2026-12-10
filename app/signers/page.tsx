@@ -14,6 +14,7 @@ import {
 } from "../lib/config";
 import {
     authenticatorUpdateSql,
+    buildDetachEcdsaCalls,
     buildInstallEcdsaCalls,
     buildReplacePasskeyCalls,
     describeValidator,
@@ -248,6 +249,15 @@ export default function Signers() {
         );
     };
 
+    const detachEoa = () => {
+        if (!newPasskey || !validAddress) return;
+        void run(
+            "Detach EOA",
+            { kind: "passkey", credential: newPasskey.credential, rpId },
+            buildDetachEcdsaCalls(validAddress),
+        );
+    };
+
     const testNewPasskey = () => {
         if (!newPasskey || !validAddress) return;
         void run(
@@ -269,8 +279,9 @@ export default function Signers() {
             <h1 className="text-xl font-semibold">Signer sandbox</h1>
             <p className="mt-2 max-w-3xl text-neutral-700">
                 Attach an EOA to a Smart account as a second signer, drop the passkey,
-                and put a new passkey in its place with the EOA. The address does not
-                change. Everything happens on one chain: signers are per chain.
+                put a new passkey in its place with the EOA, then detach the EOA with
+                the new passkey. The address does not change. Everything happens on one
+                chain: signers are per chain.
             </p>
             <p className="mt-2 text-neutral-600">
                 Passkeys for{" "}
@@ -278,7 +289,7 @@ export default function Signers() {
             </p>
 
             <section className="mt-6 border-t pt-5">
-                <h2 className="font-semibold">Smart account</h2>
+                <h2 className="font-semibold">1. Connect the current passkey</h2>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                     <Button primary onClick={identify} disabled={busy || !rpId}>
                         {credential ? "Passkey connected" : "Connect passkey"}
@@ -350,7 +361,7 @@ export default function Signers() {
             </section>
 
             <section className="mt-6 border-t pt-5">
-                <h2 className="font-semibold">1. Attach an EOA</h2>
+                <h2 className="font-semibold">2. Attach an EOA</h2>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                     <input
                         placeholder="EOA private key (0x…)"
@@ -369,7 +380,7 @@ export default function Signers() {
                 )}
                 <p className="mt-2 text-neutral-600">
                     The key is kept in this browser&apos;s storage. Copy it somewhere: it is
-                    the way back in after step 2.
+                    the way back in after step 3.
                 </p>
                 <div className="mt-3">
                     <Button
@@ -383,7 +394,7 @@ export default function Signers() {
                     </Button>
                     <Missing
                         items={[
-                            [!credential, "connect the passkey above"],
+                            [!credential, "the passkey from step 1"],
                             [!validAddress, "a Smart account address"],
                             [!eoaAddress, "an EOA key: paste one or press generate"],
                             [!canSend, "a bundler URL"],
@@ -394,7 +405,7 @@ export default function Signers() {
             </section>
 
             <section className="mt-6 border-t pt-5">
-                <h2 className="font-semibold">2. Lose the passkey</h2>
+                <h2 className="font-semibold">3. Lose the passkey</h2>
                 <p className="mt-2 text-neutral-600">
                     Nothing changes on chain here: Kernel never lets the root validator be
                     removed on its own. The page forgets the passkey and from now on signs
@@ -408,7 +419,7 @@ export default function Signers() {
             </section>
 
             <section className="mt-6 border-t pt-5">
-                <h2 className="font-semibold">3. Replace the passkey with the EOA</h2>
+                <h2 className="font-semibold">4. Replace the passkey with the EOA</h2>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                     <input
                         placeholder="Name for the new passkey"
@@ -448,7 +459,7 @@ export default function Signers() {
                 <Missing
                     items={[
                         [!validAddress, "a Smart account address"],
-                        [!eoaAttached, "the EOA from step 1 attached on this chain"],
+                        [!eoaAttached, "the EOA from step 2 attached on this chain"],
                         [!newPasskey, "a new passkey: press Create new passkey"],
                         [!canSend, "a bundler URL"],
                         [newPasskeyOnChain, "nothing: the new passkey is already root"],
@@ -457,7 +468,34 @@ export default function Signers() {
             </section>
 
             <section className="mt-6 border-t pt-5">
-                <h2 className="font-semibold">4. Point the API at the new passkey</h2>
+                <h2 className="font-semibold">5. Detach the EOA</h2>
+                <p className="mt-2 text-neutral-600">
+                    Until this step the EOA can still move everything in the Smart account.
+                    The new passkey signs its removal.
+                </p>
+                <div className="mt-3">
+                    <Button
+                        primary
+                        onClick={detachEoa}
+                        disabled={
+                            busy || !canSend || !validAddress || !newPasskeyOnChain || !state?.ecdsaOwner
+                        }
+                    >
+                        Detach EOA (signed with the new passkey)
+                    </Button>
+                </div>
+                <Missing
+                    items={[
+                        [!validAddress, "a Smart account address"],
+                        [!newPasskeyOnChain, "the new passkey from step 4 root on chain"],
+                        [!canSend, "a bundler URL"],
+                        [!!state && !state.ecdsaOwner, "nothing: no EOA is attached on this chain"],
+                    ]}
+                />
+            </section>
+
+            <section className="mt-6 border-t pt-5">
+                <h2 className="font-semibold">6. Point the API at the new passkey</h2>
                 <p className="mt-2 text-neutral-600">
                     Login looks the passkey up in <code>authenticators</code>, one row per
                     User. Run this against the production database once the new passkey is

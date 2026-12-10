@@ -199,6 +199,23 @@ export const buildReplacePasskeyCalls = (
         }),
     ].map((data) => ({ to: account, value: 0n, data }));
 
+/**
+ * The EOA stays a full signer after the swap: it may call `execute`, and
+ * `execute` reaches everything. Signed with the new passkey, this removes it and
+ * clears its owner in the ECDSA validator.
+ */
+export const buildDetachEcdsaCalls = (account: Address): Call[] => [
+    {
+        to: account,
+        value: 0n,
+        data: encodeFunctionData({
+            abi: kernelAbi,
+            functionName: 'uninstallValidation',
+            args: [validationId(ECDSA_VALIDATOR), '0x', '0x'],
+        }),
+    },
+];
+
 const passkeyAccount = (
     publicClient: PublicClient,
     address: Address,
