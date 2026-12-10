@@ -35,7 +35,6 @@ interface NewPasskey {
 interface Persisted {
     chainId: number;
     address: string;
-    eoaKey: string;
     newPasskey: NewPasskey | null;
     userId: string;
 }
@@ -46,8 +45,8 @@ type Action =
     | { status: "done"; label: string; result: SendResult }
     | { status: "error"; label: string; message: string };
 
-// The EOA key and the new passkey are the only way back into the Smart
-// account once the old passkey is gone, so a reload must not lose them.
+// Persist non-secret sandbox fields across reloads. The EOA private key stays
+// in React state in memory only.
 const STORAGE_KEY = "payllet-signers-sandbox";
 
 const loadPersisted = (): Partial<Persisted> => {
@@ -131,7 +130,6 @@ export default function Signers() {
         const saved = loadPersisted();
         if (saved.chainId) setChainId(saved.chainId);
         if (saved.address) setAddress(saved.address);
-        if (saved.eoaKey) setEoaKey(saved.eoaKey);
         if (saved.newPasskey) setNewPasskey(saved.newPasskey);
         if (saved.userId) setUserId(saved.userId);
         setHydrated(true);
@@ -139,13 +137,13 @@ export default function Signers() {
 
     useEffect(() => {
         if (!hydrated) return;
-        const persisted: Persisted = { chainId, address, eoaKey, newPasskey, userId };
+        const persisted: Persisted = { chainId, address, newPasskey, userId };
         try {
             window.localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
         } catch {
             // Private windows may refuse storage; the page still works for one visit.
         }
-    }, [hydrated, chainId, address, eoaKey, newPasskey, userId]);
+    }, [hydrated, chainId, address, newPasskey, userId]);
 
     const refresh = useCallback(async () => {
         if (!validAddress) return;
@@ -367,6 +365,8 @@ export default function Signers() {
                         placeholder="EOA private key (0x…)"
                         value={eoaKey}
                         onChange={(e) => setEoaKey(e.target.value.trim())}
+                        autoComplete="off"
+                        spellCheck={false}
                         className="w-[34rem] rounded border px-2 py-1 font-mono text-xs"
                     />
                     <Button onClick={() => setEoaKey(generatePrivateKey())} disabled={busy}>
@@ -379,8 +379,8 @@ export default function Signers() {
                     </div>
                 )}
                 <p className="mt-2 text-neutral-600">
-                    The key is kept in this browser&apos;s storage. Copy it somewhere: it is
-                    the way back in after step 3.
+                    The key is kept in memory only and cleared on reload. Copy it
+                    somewhere: it is the way back in after step 3.
                 </p>
                 <div className="mt-3">
                     <Button
@@ -507,7 +507,10 @@ export default function Signers() {
                     onChange={(e) => setUserId(e.target.value.trim())}
                     className="mt-3 w-32 rounded border px-2 py-1 font-mono text-xs"
                 />
-                {newPasskey && (
+                {userId && !/^\d+$/.test(userId) && (
+                    <p className="mt-2 text-red-600">users.id must contain digits only.</p>
+                )}
+                {newPasskey && /^\d+$/.test(userId) && (
                     <pre className="mt-3 overflow-x-auto rounded bg-neutral-100 p-3 font-mono text-xs">
                         {authenticatorUpdateSql({
                             userId,

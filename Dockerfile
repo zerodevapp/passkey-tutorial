@@ -36,6 +36,8 @@ RUN npm install -g serve@14.2.4
 
 COPY --from=build /app/out ./out
 
+USER node
+
 ENV PORT=8080
 EXPOSE 8080
 

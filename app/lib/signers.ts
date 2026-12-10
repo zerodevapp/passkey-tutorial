@@ -343,6 +343,8 @@ export const coseKeyHex = (publicKey: Hex): string => {
     ]).slice(2);
 };
 
+const escapeSqlString = (value: string): string => value.replace(/'/g, "''");
+
 export const authenticatorUpdateSql = ({
     userId,
     credential,
@@ -351,13 +353,23 @@ export const authenticatorUpdateSql = ({
     userId: string;
     credential: PasskeyCredential;
     transports: readonly string[];
-}): string =>
-    [
+}): string => {
+    if (!/^\d+$/.test(userId)) {
+        throw new Error('userId must be a numeric ID');
+    }
+    const credentialId = escapeSqlString(credential.id);
+    const publicKeyHex = escapeSqlString(coseKeyHex(credential.publicKey));
+    const transportsSql = transports.length
+        ? `'${escapeSqlString(transports.join(','))}'`
+        : 'NULL';
+
+    return [
         'UPDATE authenticators SET',
-        `  credential_id = '${credential.id}',`,
-        `  credential_public_key = decode('${coseKeyHex(credential.publicKey)}', 'hex'),`,
+        `  credential_id = '${credentialId}',`,
+        `  credential_public_key = decode('${publicKeyHex}', 'hex'),`,
         '  counter = 0,',
-        `  transports = ${transports.length ? `'${transports.join(',')}'` : 'NULL'},`,
+        `  transports = ${transportsSql},`,
         '  updated_at = now()',
-        `WHERE user_id = ${userId || '<user id>'};`,
+        `WHERE user_id = ${userId};`,
     ].join('\n');
+};

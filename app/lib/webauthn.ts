@@ -30,11 +30,10 @@ export interface ExtractedCredential {
 export async function extractCredential(rpId: string): Promise<ExtractedCredential> {
     const candidates: Hex[] = [];
 
-    let iteration = 1;
     let cancellations = 0;
 
     while (candidates.length < 4 && cancellations < 3) {
-        const challenge = bytesToBase64Url(new Uint8Array(32).fill(iteration++));
+        const challenge = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 
         let assertion: AuthenticationResponseJSON;
         try {
